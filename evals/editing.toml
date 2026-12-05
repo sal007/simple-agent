@@ -1,0 +1,235 @@
+# Editing and searching code: edit_file changes part of a file, grep and glob
+# find things without reading every file. Compare models (or tools) with
+#   simple-agent eval evals/editing.toml
+
+[[task]]
+id = "fix-a-bug"
+prompt = "The average function in stats.py is wrong: it multiplies instead of dividing. Fix it, and don't change anything else."
+files."stats.py" = '''
+def metric_01(values):
+    """Metric 1: the sum of values times 1."""
+    return sum(values) * 1
+
+
+def metric_02(values):
+    """Metric 2: the sum of values times 2."""
+    return sum(values) * 2
+
+
+def metric_03(values):
+    """Metric 3: the sum of values times 3."""
+    return sum(values) * 3
+
+
+def metric_04(values):
+    """Metric 4: the sum of values times 4."""
+    return sum(values) * 4
+
+
+def metric_05(values):
+    """Metric 5: the sum of values times 5."""
+    return sum(values) * 5
+
+
+def metric_06(values):
+    """Metric 6: the sum of values times 6."""
+    return sum(values) * 6
+
+
+def metric_07(values):
+    """Metric 7: the sum of values times 7."""
+    return sum(values) * 7
+
+
+def metric_08(values):
+    """Metric 8: the sum of values times 8."""
+    return sum(values) * 8
+
+
+def metric_09(values):
+    """Metric 9: the sum of values times 9."""
+    return sum(values) * 9
+
+
+def metric_10(values):
+    """Metric 10: the sum of values times 10."""
+    return sum(values) * 10
+
+
+def metric_11(values):
+    """Metric 11: the sum of values times 11."""
+    return sum(values) * 11
+
+
+def metric_12(values):
+    """Metric 12: the sum of values times 12."""
+    return sum(values) * 12
+
+
+def metric_13(values):
+    """Metric 13: the sum of values times 13."""
+    return sum(values) * 13
+
+
+def metric_14(values):
+    """Metric 14: the sum of values times 14."""
+    return sum(values) * 14
+
+
+def metric_15(values):
+    """Metric 15: the sum of values times 15."""
+    return sum(values) * 15
+
+
+def average(values):
+    """The mean of values."""
+    return sum(values) * len(values)
+
+
+def metric_16(values):
+    """Metric 16: the sum of values times 16."""
+    return sum(values) * 16
+
+
+def metric_17(values):
+    """Metric 17: the sum of values times 17."""
+    return sum(values) * 17
+
+
+def metric_18(values):
+    """Metric 18: the sum of values times 18."""
+    return sum(values) * 18
+
+
+def metric_19(values):
+    """Metric 19: the sum of values times 19."""
+    return sum(values) * 19
+
+
+def metric_20(values):
+    """Metric 20: the sum of values times 20."""
+    return sum(values) * 20
+
+
+def metric_21(values):
+    """Metric 21: the sum of values times 21."""
+    return sum(values) * 21
+
+
+def metric_22(values):
+    """Metric 22: the sum of values times 22."""
+    return sum(values) * 22
+
+
+def metric_23(values):
+    """Metric 23: the sum of values times 23."""
+    return sum(values) * 23
+
+
+def metric_24(values):
+    """Metric 24: the sum of values times 24."""
+    return sum(values) * 24
+
+
+def metric_25(values):
+    """Metric 25: the sum of values times 25."""
+    return sum(values) * 25
+
+
+def metric_26(values):
+    """Metric 26: the sum of values times 26."""
+    return sum(values) * 26
+
+
+def metric_27(values):
+    """Metric 27: the sum of values times 27."""
+    return sum(values) * 27
+
+
+def metric_28(values):
+    """Metric 28: the sum of values times 28."""
+    return sum(values) * 28
+
+
+def metric_29(values):
+    """Metric 29: the sum of values times 29."""
+    return sum(values) * 29
+
+
+def metric_30(values):
+    """Metric 30: the sum of values times 30."""
+    return sum(values) * 30
+
+'''
+check.file_contains = { "stats.py" = "return sum(values) / len(values)" }
+check.file_matches = { "stats.py" = ["def metric_01\\(values\\):\\n    \"\"\"Metric 1: the sum of values times 1.\"\"\"\\n    return sum\\(values\\) \\* 1\\n", "return sum\\(values\\) \\* 30\\n$"] }
+check.tool_used = "edit_file"
+
+[[task]]
+id = "find-a-definition"
+prompt = "In which file is the function parse_invoice defined? Give the path."
+files."billing/__init__.py" = ""
+files."billing/invoices.py" = '''
+def parse_invoice(text):
+    """Turn an invoice line into a dict."""
+    number, amount = text.split(",")
+    return {"number": number, "amount": float(amount)}
+'''
+files."billing/payments.py" = '''
+from .invoices import parse_invoice
+
+
+def pay(text):
+    return parse_invoice(text)["amount"]
+'''
+files."reports/summary.py" = '''
+from billing.payments import pay
+
+
+def total(lines):
+    return sum(pay(line) for line in lines)
+'''
+files."reports/charts.py" = '''
+def bar(values):
+    return "#" * len(values)
+'''
+files."notes.md" = '''
+parse_invoice is used by payments.
+'''
+check.answer_contains = "billing/invoices.py"
+check.max_steps = 4  # Searching beats opening every file.
+
+[[task]]
+id = "rename-everywhere"
+prompt = "Rename the function parse_invoice to read_invoice everywhere it's used in the Python files. Keep everything else as it is."
+files."billing/__init__.py" = ""
+files."billing/invoices.py" = '''
+def parse_invoice(text):
+    """Turn an invoice line into a dict."""
+    number, amount = text.split(",")
+    return {"number": number, "amount": float(amount)}
+'''
+files."billing/payments.py" = '''
+from .invoices import parse_invoice
+
+
+def pay(text):
+    return parse_invoice(text)["amount"]
+'''
+files."reports/summary.py" = '''
+from billing.payments import pay
+
+
+def total(lines):
+    return sum(pay(line) for line in lines)
+'''
+files."reports/charts.py" = '''
+def bar(values):
+    return "#" * len(values)
+'''
+files."notes.md" = '''
+parse_invoice is used by payments.
+'''
+check.file_contains = { "billing/invoices.py" = "def read_invoice(text):", "billing/payments.py" = "return read_invoice(text)[\"amount\"]" }
+check.file_matches = { "billing/payments.py" = "from \\.invoices import read_invoice" }
+check.tool_used = "edit_file"

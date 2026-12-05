@@ -17,6 +17,8 @@ from __future__ import annotations
 import ast
 import datetime as _dt
 import operator
+import os
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,6 +104,8 @@ class ToolRegistry:
             return f"Error: unknown tool {name!r}. Available tools: {', '.join(self._tools)}"
         if "__invalid_json__" in arguments:
             return f"Error: arguments were not valid JSON: {arguments['__invalid_json__']}"
+        # Parameters starting with _ are set by the agent itself (e.g. the sandbox), never by the model.
+        arguments = {k: v for k, v in arguments.items() if not k.startswith("_")}
         if tool.check:
             try:
                 tool.check(**arguments)
@@ -115,8 +119,8 @@ class ToolRegistry:
             return f"Error: {type(exc).__name__}: {exc}"
 
 
-# The default set of tools. The first four only read; the last two change
-# things, so they ask first.
+# The default set of tools. Most only read; write_file, edit_file and
+# run_shell change things, so they ask first.
 default_tools = ToolRegistry()
 
 
@@ -189,6 +193,116 @@ def write_file(path: str, content: str) -> str:
 
 
 @default_tools.tool(
+    "Change part of a text file: replace old_text with new_text. old_text must match the file exactly "
+    "(spaces and indentation too) and appear once; include a few surrounding lines to make it unique, or "
+    "set replace_all to change every occurrence. Read the file first. Use write_file for new files.",
+    {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "Path to the file."},
+            "old_text": {"type": "string", "description": "The exact text to replace."},
+            "new_text": {"type": "string", "description": "The text to put in its place (can be empty)."},
+            "replace_all": {"type": "boolean", "description": "Replace every occurrence. Defaults to false."},
+        },
+        "required": ["path", "old_text", "new_text"],
+    },
+    confirm=True,
+)
+def edit_file(path: str, old_text: str, new_text: str, replace_all: bool = False) -> str:
+    target = Path(path)
+    with open(target, encoding="utf-8", newline="") as f:  # newline="": keep \r\n line endings as they are.
+        text = f.read()
+    if not old_text:
+        return "Error: old_text is empty. To create a file or replace all of it, use write_file."
+    if "\r\n" in text and "\r\n" not in old_text:  # A Windows-style file; the model writes plain \n.
+        old_text, new_text = old_text.replace("\n", "\r\n"), new_text.replace("\n", "\r\n")
+    count = text.count(old_text)
+    if count == 0:
+        return (f"Error: old_text was not found in {path}. It must match exactly, including spaces and "
+                "indentation; read the file again and copy the text.")
+    if count > 1 and not replace_all:
+        lines = [text.count("\n", 0, m.start()) + 1 for m in re.finditer(re.escape(old_text), text)]
+        return (f"Error: old_text appears {count} times in {path} (lines {', '.join(map(str, lines[:10]))}). "
+                "Include more surrounding lines so it matches once, or set replace_all to true.")
+    first_line = text.count("\n", 0, text.index(old_text)) + 1
+    with open(target, "w", encoding="utf-8", newline="") as f:
+        f.write(text.replace(old_text, new_text))
+    return f"Edited {path}: replaced {count} occurrence{'s' if count > 1 else ''}, starting at line {first_line}."
+
+
+# Folders that are never searched: tools' caches and installed packages, not your files.
+SKIPPED_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
+                ".pytest_cache", ".ruff_cache", ".tox", ".idea", ".vscode", "dist", "build"}
+
+
+@default_tools.tool(
+    "Search the contents of text files for a regular expression and return matching lines as "
+    "'path:line: text'. Searches every file under path (skipping .git, .venv, node_modules and the like), "
+    "or only files matching glob (e.g. '*.py').",
+    {
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string", "description": "A regular expression, e.g. 'def main' or 'TODO|FIXME'."},
+            "path": {"type": "string", "description": "A folder or file to search. Defaults to '.'."},
+            "glob": {"type": "string", "description": "Only files whose name matches this, e.g. '*.py'."},
+            "ignore_case": {"type": "boolean", "description": "Match regardless of case. Defaults to false."},
+            "max_results": {"type": "integer", "description": "Most matching lines to return. Defaults to 100."},
+        },
+        "required": ["pattern"],
+    },
+)
+def grep(pattern: str, path: str = ".", glob: str | None = None, ignore_case: bool = False,
+         max_results: int = 100, _skip=None, _base=None) -> str:
+    regex = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
+    matches, more = [], 0
+    for file in _walk(Path(path), _skip):
+        if glob and not file.match(glob):
+            continue
+        try:
+            if file.stat().st_size > 2_000_000:
+                continue
+            data = file.read_bytes()
+        except OSError:
+            continue
+        if b"\0" in data[:8192]:
+            continue  # A binary file.
+        for number, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+            if regex.search(line):
+                if len(matches) < max_results:
+                    line = line.strip()
+                    matches.append(f"{_shown(file, _base)}:{number}: {line[:200]}{'...' if len(line) > 200 else ''}")
+                else:
+                    more += 1
+    if not matches:
+        return f"No matches for {pattern!r} in {path!r}."
+    return "\n".join(matches) + (f"\n... and {more} more matching lines; narrow the search." if more else "")
+
+
+@default_tools.tool(
+    "Find files by name pattern, e.g. '**/*.py' (all Python files, in any folder) or 'src/*.js'. "
+    "Returns matching paths, sorted. Skips .git, .venv, node_modules and the like.",
+    {
+        "type": "object",
+        "properties": {
+            "pattern": {"type": "string", "description": "A glob pattern; ** matches any number of folders."},
+            "path": {"type": "string", "description": "The folder to search from. Defaults to '.'."},
+        },
+        "required": ["pattern"],
+    },
+)
+def glob(pattern: str, path: str = ".", _skip=None, _base=None) -> str:
+    root = Path(path)
+    found = sorted(
+        p for p in root.glob(pattern)
+        if not SKIPPED_DIRS.intersection(p.relative_to(root).parts[:-1]) and not (_skip and _skip(p))
+    )
+    if not found:
+        return f"No files match {pattern!r} in {path!r}."
+    shown = [_shown(p, _base) + ("/" if p.is_dir() else "") for p in found[:200]]
+    return "\n".join(shown) + (f"\n... and {len(found) - 200} more; use a narrower pattern." if len(found) > 200 else "")
+
+
+@default_tools.tool(
     "Run a shell command in the current directory and return its exit code and output.",
     {
         "type": "object",
@@ -216,6 +330,31 @@ def run_command(command: str, timeout: int = 60, cwd: str | Path | None = None, 
 
 
 # --- helpers ---------------------------------------------------------------
+
+
+def _walk(path: Path, skip=None):
+    """Every file under path (or path itself), skipping SKIPPED_DIRS and whatever `skip` refuses."""
+    if path.is_file():
+        if not (skip and skip(path)):
+            yield path
+        return
+    for folder, dirs, files in os.walk(path):
+        dirs[:] = sorted(d for d in dirs if d not in SKIPPED_DIRS)
+        for name in sorted(files):
+            file = Path(folder) / name
+            if not (skip and skip(file)):
+                yield file
+
+
+def _shown(path: Path, base: Path | None) -> str:
+    """A path as the model should write it back: relative to base (the sandbox's workspace) or here."""
+    for start in (base, Path.cwd()):
+        if start is not None:
+            try:
+                return path.resolve().relative_to(Path(start).resolve()).as_posix()
+            except ValueError:
+                pass
+    return str(path)
 
 _OPERATORS = {
     ast.Add: operator.add,

@@ -48,13 +48,16 @@ from .tools import ToolRegistry, default_tools
 from .trace import _message_dict
 
 
+DEFAULT_APPROVE = ["write_file", "edit_file"]  # Changing files in the task's own folder is fine.
+
+
 @dataclass
 class Task:
     id: str  # "<file>/<id>", e.g. "math/multiply".
     prompt: str
     checks: dict[str, Any]
     files: dict[str, str] = field(default_factory=dict)  # Created in the task's folder first.
-    approve: list[str] = field(default_factory=lambda: ["write_file"])  # Tools allowed without asking.
+    approve: list[str] = field(default_factory=lambda: list(DEFAULT_APPROVE))  # Tools allowed without asking.
     # Web pages served on a local test server while the task runs ({path: content}).
     # "{server}" in the prompt, files, pages and env is replaced by its address.
     pages: dict[str, str] = field(default_factory=dict)
@@ -85,7 +88,7 @@ def load_tasks(paths: list[str | Path]) -> list[Task]:
                 prompt=entry["prompt"],
                 checks=entry["check"],
                 files=entry.get("files", {}),
-                approve=entry.get("approve", ["write_file"]),
+                approve=entry.get("approve", list(DEFAULT_APPROVE)),
                 pages=entry.get("pages", {}),
                 env=entry.get("env", {}),
             ))

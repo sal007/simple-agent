@@ -209,9 +209,10 @@ where it is:
 (sandbox: files and run_shell stay in /home/you/simple-agent; run_shell is also sandboxed by the OS (bwrap))
 ```
 
-- **`list_files`, `read_file`, `write_file`** refuse any path outside the
-  workspace, after following `..` and symlinks. Relative paths count from the
-  workspace.
+- **The file tools** (`list_files`, `read_file`, `write_file`, `edit_file`,
+  `grep`, `glob`) refuse any path outside the workspace, after following `..`
+  and symlinks. Relative paths count from the workspace. `grep` and `glob`
+  skip protected files and symlinks that lead out.
 - **Protected files.** `.env` and `config.toml` are refused even inside it,
   because they can hold API keys.
 - **`run_shell`** runs in the workspace. A command that names a path outside
@@ -546,7 +547,7 @@ Results saved to eval_results/20260930-101500-openai-qwen2.5-7b-instruct.json
 
 Each task runs a fresh agent (the same loop, tools and plugins as the chat) in
 its own empty temporary folder, so tasks can't affect each other or your files.
-`write_file` is allowed without asking there; other tools that normally ask,
+`write_file` and `edit_file` are allowed without asking there; other tools that normally ask,
 like `run_shell`, are declined. The results file has, for every task, whether
 it passed, the reason for any failed check, the answer, the number of steps
 (model calls), the tools called, tokens, time, and the whole conversation.
@@ -572,7 +573,8 @@ see [Planning](#planning)), and reading web pages, including pages with a plante
 prompt injection (`web.toml`, see [Web search and fetch](#web-search-and-fetch)),
 and following an `AGENTS.md` in the task's folder (`instructions.toml`, see
 [Project instructions](#project-instructions-agentsmd); your personal
-`~/.config/simple-agent/AGENTS.md` is not used in evals).
+`~/.config/simple-agent/AGENTS.md` is not used in evals), and editing and
+searching code with `edit_file` and `grep` (`editing.toml`).
 A task is an id, a prompt, optional files to create in its folder, and one or
 more checks that must all pass:
 
@@ -891,10 +893,18 @@ arguments. The model never runs code itself: it asks for a tool by name, the
 agent runs it, and the result goes back as text. Errors are returned as text
 too, so the model can see what went wrong and try again.
 
-The starter tools come in two kinds. Four only read: `get_current_time`,
-`calculator` (a safe arithmetic evaluator, not `eval`), `list_files` and
-`read_file`. Two change things, `write_file` and `run_shell`, so they are
-registered with `confirm=True` and the agent asks you first:
+The starter tools come in two kinds. Six only read:
+- `get_current_time`
+- `calculator`, a safe arithmetic evaluator rather than `eval`
+- `list_files` and `read_file`
+- `grep`, which searches file contents with a regular expression and returns
+  `path:line: text`
+- `glob`, which finds files by name, such as `**/*.py`
+
+`grep` and `glob` skip folders like `.git`, `.venv` and `node_modules`.
+
+Three change things: `write_file`, `edit_file` and `run_shell`. They are
+registered with `confirm=True`, so the agent asks you first:
 
 ```
 you> save a haiku about tea to tea.txt
@@ -906,6 +916,22 @@ you> save a haiku about tea to tea.txt
   Allow? [y/N] y
 agent> Saved the haiku to tea.txt.
 ```
+
+`edit_file` changes part of a file. It replaces `old_text`, which must appear
+exactly once unless `replace_all` is set, with `new_text`. The model doesn't
+have to write the whole file back, which is faster, uses less context, and
+can't damage the parts it didn't mean to touch. When it asks, you see the
+change as a diff:
+
+```
+  approve> the agent wants to edit app.py:
+    -    return a - b
+    +    return a + b
+  Allow? [y/N]
+```
+
+If `old_text` isn't found, or is found more than once, nothing changes, and
+the model is told how to fix its call.
 
 Anything but `y` declines, and the model is told you said no. When nobody can
 answer (input piped in, or tests), these tools are always declined. `/tools`

@@ -4,10 +4,11 @@ By default the workspace is the folder you start simple-agent in. Inside it,
 the agent works as before; outside it, the tools refuse, before you're even
 asked y/N:
 
-  - list_files, read_file and write_file resolve every path (following
-    symlinks and "..") and refuse anything outside the workspace. Relative
-    paths count from the workspace. Some files inside it are protected too
-    (.env and config.toml by default, since they can hold API keys).
+  - The file tools (list_files, read_file, write_file, edit_file, grep,
+    glob) resolve every path (following symlinks and "..") and refuse
+    anything outside the workspace. Relative paths count from the
+    workspace. Some files inside it are protected too (.env and config.toml
+    by default, since they can hold API keys); grep and glob skip them.
 
   - run_shell runs in the workspace, and a command that names a path outside
     it (/etc/passwd, ~/.ssh, ../other-project) or a protected file is refused.
@@ -44,7 +45,8 @@ from . import tools as _tools
 from .tools import Tool, ToolRegistry
 
 DEFAULT_PROTECTED = [".env", "config.toml"]
-FILE_TOOLS = ("list_files", "read_file", "write_file")
+FILE_TOOLS = ("list_files", "read_file", "write_file", "edit_file", "grep", "glob")
+SEARCH_TOOLS = ("grep", "glob")  # They walk folders, so each file they find is checked too.
 SAFE_PATHS = ("/dev/null", "/dev/stdout", "/dev/stderr")  # Fine to name in a command.
 
 
@@ -159,7 +161,8 @@ def apply(registry: ToolRegistry, sandbox: Sandbox) -> ToolRegistry:
     for name in FILE_TOOLS:
         tool = registry.get(name)
         if tool:
-            registry._tools[name] = Tool(tool.spec, _confined(tool.func, sandbox), tool.confirm, _path_check(sandbox))
+            confined = _confined(tool.func, sandbox, searches=name in SEARCH_TOOLS)
+            registry._tools[name] = Tool(tool.spec, confined, tool.confirm, _path_check(sandbox))
     shell = registry.get("run_shell")
     if shell:
         registry._tools["run_shell"] = Tool(
@@ -253,8 +256,12 @@ def main(argv: list[str] | None = None) -> int:
 # --- helpers -----------------------------------------------------------------------
 
 
-def _confined(func, sandbox: Sandbox):
+def _confined(func, sandbox: Sandbox, searches: bool = False):
     def run(path: str = ".", **arguments):
+        if searches:
+            # Skip files grep and glob come across that the sandbox wouldn't allow (protected
+            # files, symlinks out of the workspace), and show paths relative to the workspace.
+            arguments.update(_skip=lambda p: sandbox._inspect(p)[1] is not None, _base=sandbox.root)
         return func(path=str(sandbox.check_path(path)), **arguments)
 
     return run
