@@ -97,6 +97,7 @@ Type messages at the `you>` prompt. Lines starting with `/` are commands:
 | `/memory forget <title>` | delete a note       |
 | `/usage`       | tokens (and cost) this session    |
 | `/usage on\|off` | show or hide the line after each answer |
+| `/undo`        | put back the files the agent changed in its last turn |
 | `/reset`       | start a new conversation          |
 | `/context`     | how big the conversation is       |
 | `/compact`     | summarize older turns now         |
@@ -819,6 +820,7 @@ and a setting you commented out counts as present and stays commented out.
 | [`simple_agent/tools.py`](simple_agent/tools.py) | The tool registry and the starter tools. |
 | [`simple_agent/config_update.py`](simple_agent/config_update.py) | `simple-agent config`: adds new settings to your `config.toml`. |
 | [`simple_agent/instructions.py`](simple_agent/instructions.py) | Reads AGENTS.md project instructions into the system prompt. |
+| [`simple_agent/undo.py`](simple_agent/undo.py) | `/undo`: keeps a copy of each file before the agent changes it. |
 | [`simple_agent/sandbox.py`](simple_agent/sandbox.py) | The sandbox: keeps file tools and `run_shell` in the workspace. |
 | [`simple_agent/memory.py`](simple_agent/memory.py) | Long-term memory: notes in `memory/`, their index in the system prompt. |
 | [`simple_agent/usage.py`](simple_agent/usage.py) | Counts tokens and cost per turn, with built-in Claude prices. |
@@ -932,6 +934,26 @@ change as a diff:
 
 If `old_text` isn't found, or is found more than once, nothing changes, and
 the model is told how to fix its call.
+
+**Undo.** `/undo` puts back every file that `write_file` or `edit_file`
+changed during the agent's last turn. A file it created is deleted again;
+run `/undo` again to go back another turn:
+
+```
+you> /undo
+  restored app.py
+  deleted notes/draft.md (the agent had created it)
+  (the agent will be told with your next message)
+```
+
+- **Your own edits are kept.** If you changed a file after the agent wrote it,
+  `/undo` leaves that file alone and says so.
+- **The model is told.** Your next message starts with a note naming the
+  files that were put back, so the model doesn't carry on as if its change
+  were still there.
+- **Limits.** Changes made by `run_shell`, MCP servers or plugins can't be
+  undone. The saved copies are kept in memory for the last 20 turns and are
+  gone when you quit.
 
 Anything but `y` declines, and the model is told you said no. When nobody can
 answer (input piped in, or tests), these tools are always declined. `/tools`

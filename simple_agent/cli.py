@@ -12,7 +12,7 @@ from pathlib import Path
 from . import __version__
 from .agent import Agent, AgentEvents
 from .config import PROVIDER_DEFAULTS, load_file, resolve
-from . import config_update, instructions, mcp, memory, planning, sandbox, sessions, subagents
+from . import config_update, instructions, mcp, memory, planning, sandbox, sessions, subagents, undo
 from .plugins import PluginLoader
 from .providers import create_provider
 from .context import CLEARED_PREFIX
@@ -33,6 +33,7 @@ HELP = """Commands:
   /history       show the conversation so far
   /usage         show tokens (and cost) used this session
   /usage on|off  show or hide the tokens/cost line after each answer
+  /undo          put back the files the agent changed in its last turn
   /reset         start a new conversation
   /context       show how big the conversation is and the context settings
   /compact       summarize older turns now (keeps the last few word for word)
@@ -104,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"({message})")
     agent.tools = agent.tools.copy()  # Our own registry, so setting approve doesn't change the shared one.
     agent.tools.approve = _confirm  # write_file, run_shell and MCP tools ask here before running.
+    undo.enable(agent)  # Keeps a copy of each file before write_file/edit_file change it, for /undo.
     if settings.sandbox and not args.no_sandbox:
         box = settings.sandbox
         box.folder = box.root if not args.workspace else Path(args.workspace).expanduser().resolve()
@@ -191,6 +193,10 @@ def _run(args: argparse.Namespace, settings, agent: Agent, printer: Printer, pro
 def _ask(agent: Agent, printer: Printer, text: str, meter: UsageMeter | None = None) -> bool:
     if meter:
         meter.start_turn(agent.usage)
+    log = undo.log_of(agent)
+    if log:
+        log.start_turn()
+        text = log.take_note(text)  # After an /undo, the model hears which files were put back.
     try:
         answer = agent.ask(text)
     except KeyboardInterrupt:
@@ -311,6 +317,13 @@ def _command(
             print("  context management is off")
         elif not agent.context.compact_history(agent):
             print("  (nothing to compact yet)")
+    elif cmd == "/undo":
+        log = undo.log_of(agent)
+        lines = log.undo() if log else []
+        for line in lines or ["(nothing to undo: the agent hasn't changed any files with write_file or edit_file)"]:
+            print(f"  {line}")
+        if log and log.note:
+            print("  (the agent will be told with your next message)")
     elif cmd == "/reset":
         agent.reset()
         print("  (conversation cleared)")
