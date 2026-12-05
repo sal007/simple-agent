@@ -28,8 +28,10 @@ def test_read_and_list_files(tmp_path):
 
 def test_specs_describe_every_tool():
     names = {s.name for s in default_tools.specs()}
-    assert names == {"get_current_time", "calculator", "list_files", "read_file", "write_file", "run_shell"}
-    assert default_tools.asks_first("run_shell") and not default_tools.asks_first("read_file")
+    assert names == {"get_current_time", "calculator", "list_files", "read_file", "write_file", "edit_file",
+                     "grep", "glob", "run_shell"}
+    assert default_tools.asks_first("run_shell") and default_tools.asks_first("edit_file")
+    assert not any(default_tools.asks_first(name) for name in ("read_file", "grep", "glob"))
 
 
 def test_confirm_tools_are_declined_without_an_approver(tmp_path, monkeypatch):

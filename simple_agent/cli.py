@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import difflib
 import json
 import sys
 from pathlib import Path
@@ -348,6 +349,31 @@ def _memory_line(kind: str, title: str, path) -> None:
 
 def _confirm(name: str, arguments: dict) -> bool:
     """Show a tool call that changes something and ask the user to allow it."""
+    if name == "edit_file" and {"old_text", "new_text"} <= set(arguments):
+        _show_edit(arguments)
+    else:
+        _show_arguments(name, arguments)
+    try:
+        answer = input("  Allow? [y/N] ").strip().lower()
+    except EOFError:  # No one to ask (e.g. input is piped in), so the answer is no.
+        print()
+        return False
+    return answer in ("y", "yes")
+
+
+def _show_edit(arguments: dict) -> None:
+    """An edit_file call as a diff of the text it replaces."""
+    every = " (every occurrence)" if arguments.get("replace_all") else ""
+    print(f"  approve> the agent wants to edit {arguments.get('path')}{every}:")
+    old, new = str(arguments["old_text"]).splitlines(), str(arguments["new_text"]).splitlines()
+    lines = [line for line in list(difflib.unified_diff(old, new, lineterm="", n=2))[2:] if not line.startswith("@@")]
+    for line in lines[:40] or ["(no change)"]:
+        print(f"    {line}")
+    if len(lines) > 40:
+        print(f"    ... ({len(lines) - 40} more lines)")
+
+
+def _show_arguments(name: str, arguments: dict) -> None:
     print(f"  approve> the agent wants to run {name} with:")
     for key, value in arguments.items():
         lines = str(value).splitlines() or [""]
@@ -355,12 +381,6 @@ def _confirm(name: str, arguments: dict) -> bool:
         print(f"    {key}: {shown[0]}")
         for line in shown[1:]:
             print(f"    {' ' * len(key)}  {line}")
-    try:
-        answer = input("  Allow? [y/N] ").strip().lower()
-    except EOFError:  # No one to ask (e.g. input is piped in), so the answer is no.
-        print()
-        return False
-    return answer in ("y", "yes")
 
 
 class Printer:

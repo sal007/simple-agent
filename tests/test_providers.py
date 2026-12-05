@@ -176,7 +176,7 @@ def test_anthropic_round_trip(fake_server, stream):
     assert agent.ask("what is 6*7?") == "The answer is 42."
 
     first, second = (r["body"] for r in requests)
-    assert requests[0]["path"] == "/v1/messages?beta=true"
+    assert requests[0]["path"].split("?")[0] == "/v1/messages"  # Newer SDKs drop "?beta=true".
     assert "server-side-fallback-2026-07-01" in requests[0]["headers"]["anthropic-beta"]
     assert first["fallbacks"] == "default"
     # Edited history (context management) drops stale thinking blocks instead of failing.
